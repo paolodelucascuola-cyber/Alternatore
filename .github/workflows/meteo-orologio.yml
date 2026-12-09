@@ -1,0 +1,59 @@
+# Dati meteo per il quadrante "Pippo Instinct" (Garmin Instinct 2).
+#
+# Ogni mezz'ora scarica le ultime misure ARPAV e degli aeroporti (meteo-orologio/genera.mjs)
+# e le mette nel ramo "meteo-dati" di questo repository, sostituendolo ogni volta (niente storia,
+# il repository non cresce). L'orologio legge i file da:
+#   https://raw.githubusercontent.com/paolodelucascuola-cyber/Alternatore/meteo-dati/t/<zona>.txt
+#
+# Il sito Alternatore (ramo main, GitHub Pages) non viene toccato.
+
+name: Meteo orologio
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - "meteo-orologio/**"
+      - ".github/workflows/meteo-orologio.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: meteo-orologio
+  cancel-in-progress: false
+
+jobs:
+  misure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scarica le misure (ARPAV + aeroporti)
+        run: node meteo-orologio/genera.mjs _meteo
+
+      - name: Pubblica nel ramo meteo-dati
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd _meteo
+          git init -q -b meteo-dati
+          git config user.name "meteo-orologio"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Misure $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" meteo-dati
+
+      # GitHub sospende le pianificazioni dei repository senza attivita' da 60 giorni:
+      # questa chiamata le mantiene attive
+      - name: Mantieni attiva la pianificazione
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/meteo-orologio.yml/enable"
