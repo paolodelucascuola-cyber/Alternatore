@@ -1,6 +1,6 @@
 // Meteo per il quadrante "Pippo Instinct" (Garmin Instinct 2)
 //
-// Gira su GitHub Actions ogni quarto d'ora. Scarica le ultime misure:
+// Gira su GitHub Actions ogni ora. Scarica le ultime misure:
 //   - ARPAV Veneto: temperatura dell'aria e pioggia di ~190 stazioni automatiche
 //   - aeroporti (METAR, Aeronautica Militare e aeroporti civili): fenomeni osservati
 //     (pioggia, neve, temporale, nebbia...), nubi basse e temperatura
@@ -17,6 +17,8 @@
 //     A,lat,lon,temperatura,pioggia_mm_30min,ora_unix            (ARPAV)
 //     M,lat,lon,fenomeno_garmin,temperatura,ora_unix,nubi_basse  (aeroporto, METAR)
 //        fenomeno vuoto se non c'e' niente da segnalare; nubi_basse 0-4 (sereno..coperto), -1 non note
+//     S,codice_icao,lat,lon                                    (i 3 aeroporti piu' vicini, anche senza
+//        bollettino recente: l'orologio li interroga direttamente se questi file sono vecchi)
 //     N,percentuale_cielo_coperto,ora_unix                       (satellite, entro 12 km dal centro zona)
 //
 // Fonti: ARPAV – Servizio Centro Meteorologico di Teolo (licenza CC BY, dati in tempo reale
@@ -199,12 +201,19 @@ export function nubiMetar(m) {
   return max;
 }
 
+// Tutti gli aeroporti che hanno mandato un METAR, anche vecchio: l'orologio li usa per chiedere
+// da se' l'ultimo bollettino a aviationweather.gov quando i file di questo repository sono vecchi.
+let aeroportiNoti = [];
+
 async function misureMetar() {
   const bbox = [ZONA.lat0 - 0.7, ZONA.lon0 - 0.9, ZONA.lat1 + 0.7, ZONA.lon1 + 0.9].map((v) => v.toFixed(2)).join(",");
   try {
     const lista = await scarica("https://aviationweather.gov/api/data/metar?format=json&bbox=" + bbox, true);
-    const buoni = (Array.isArray(lista) ? lista : [])
-      .filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lon) && Number.isFinite(m.obsTime))
+    const conPosizione = (Array.isArray(lista) ? lista : []).filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lon));
+    aeroportiNoti = [...new Map(conPosizione.filter((m) => /^[A-Z]{4}$/.test(String(m.icaoId)))
+      .map((m) => [m.icaoId, { id: m.icaoId, lat: m.lat, lon: m.lon }])).values()];
+    const buoni = conPosizione
+      .filter((m) => Number.isFinite(m.obsTime))
       .filter((m) => adesso - m.obsTime <= MAX_ETA_S)
       .map((m) => ({ id: m.icaoId, lat: m.lat, lon: m.lon, w: condizioneMetar(m), n: nubiMetar(m), t: Number.isFinite(m.temp) ? Math.round(m.temp) : null, ts: m.obsTime }));
     log("aeroporti con METAR recente:", buoni.length);
@@ -354,7 +363,7 @@ export function distanzaKm(lat1, lon1, lat2, lon2) {
 
 const r3 = (x) => Math.round(x * 1000) / 1000;
 
-export function scriviZone(dir, arpav, metar, sat) {
+export function scriviZone(dir, arpav, metar, sat, aeroporti = []) {
   mkdirSync(join(dir, "t"), { recursive: true });
   let scritte = 0;
   for (let la = Math.round(ZONA.lat0 * 10); la < Math.round(ZONA.lat1 * 10); la++) {
@@ -371,6 +380,7 @@ export function scriviZone(dir, arpav, metar, sat) {
       const righe = [
         ...vicine(arpav, RAGGIO_ARPAV_KM, 4).map((s) => ["A", r3(s.lat), r3(s.lon), s.t, s.p, s.ts].join(",")),
         ...vicine(metar, RAGGIO_METAR_KM, 2).map((s) => ["M", r3(s.lat), r3(s.lon), s.w ?? "", s.t ?? "", s.ts, s.n].join(",")),
+        ...vicine(aeroporti, RAGGIO_METAR_KM, 3).map((s) => ["S", s.id, r3(s.lat), r3(s.lon)].join(",")),
       ];
       const pc = sat ? sat.percentuale(cLat, cLon) : null;
       if (pc !== null) righe.push(["N", pc, sat.ts].join(","));
@@ -385,7 +395,7 @@ export function scriviZone(dir, arpav, metar, sat) {
 // ---------------------------------------------------------------- avvio
 if (import.meta.url === "file://" + process.argv[1]) {
   const [arpav, metar, sat] = await Promise.all([misureArpav(), misureMetar(), nuvolositaSatellite()]);
-  const zone = scriviZone(uscita, arpav, metar, sat);
+  const zone = scriviZone(uscita, arpav, metar, sat, aeroportiNoti);
   writeFileSync(
     join(uscita, "info.json"),
     JSON.stringify({

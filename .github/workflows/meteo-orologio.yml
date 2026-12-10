@@ -1,6 +1,6 @@
 # Dati meteo per il quadrante "Pippo Instinct" (Garmin Instinct 2).
 #
-# Ogni quarto d'ora scarica le ultime misure ARPAV, degli aeroporti e del satellite (meteo-orologio/genera.mjs)
+# Ogni ora scarica le ultime misure ARPAV, degli aeroporti e del satellite (meteo-orologio/genera.mjs)
 # e le mette nel ramo "meteo-dati" di questo repository, sostituendolo ogni volta (niente storia,
 # il repository non cresce). L'orologio legge i file da:
 #   https://raw.githubusercontent.com/paolodelucascuola-cyber/Alternatore/meteo-dati/t/<zona>.txt
@@ -11,7 +11,10 @@ name: Meteo orologio
 
 on:
   schedule:
-    - cron: "2,17,32,47 * * * *"
+    # al minuto 47: ARPAV ha gia' pubblicato le misure dell'ora piena. Le partenze programmate di
+    # GitHub sono "al meglio" e possono ritardare o saltare: in quel caso l'orologio chiede da se'
+    # il bollettino dell'aeroporto piu' vicino (righe S dei file di zona).
+    - cron: "47 * * * *"
   push:
     branches: [main]
     paths:
